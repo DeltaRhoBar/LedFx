@@ -7,7 +7,9 @@ Strategy doc: docs/developer/dev_notes/audio-device-persistence-strategy.md
 import logging
 from unittest.mock import MagicMock, patch
 
+from ledfx.core import LedFxCore
 from ledfx.effects.audio import AudioInputSource
+from ledfx.events import AudioDeviceListChangedEvent
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,9 +54,7 @@ DEVICES_INDEX_VALID_NAME_WRONG = {
     18: "Windows WASAPI: Speakers (Realtek High Definition Audio) [Loopback]",
 }
 
-LOOPBACK_NAME = (
-    "Windows WASAPI: Speakers (Realtek High Definition Audio) [Loopback]"
-)
+LOOPBACK_NAME = "Windows WASAPI: Speakers (Realtek High Definition Audio) [Loopback]"
 
 
 # ---------------------------------------------------------------------------
@@ -90,9 +90,7 @@ def make_ais(config=None, ledfx=None):
 class TestResolveDeviceFromName:
     """Core resolution logic tests."""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_resolve_name_matches_at_saved_index(self, mock_devices):
         """#1: Name matches device at saved index — no change."""
         config = {"audio_device": 17, "audio_device_name": LOOPBACK_NAME}
@@ -106,9 +104,7 @@ class TestResolveDeviceFromName:
     @patch.object(
         AudioInputSource, "input_devices", return_value=DEVICES_AFTER_USB_ADDED
     )
-    def test_resolve_name_found_at_different_index(
-        self, mock_devices, mock_save
-    ):
+    def test_resolve_name_found_at_different_index(self, mock_devices, mock_save):
         """#2: Device shifted to new index — update index, persist."""
         ledfx = make_mock_ledfx(
             {"audio_device": 17, "audio_device_name": LOOPBACK_NAME}
@@ -121,13 +117,9 @@ class TestResolveDeviceFromName:
         assert ais._config["audio_device_name"] == LOOPBACK_NAME
         mock_save.assert_called_once()
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_AFTER_REMOVAL
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_AFTER_REMOVAL)
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_resolve_name_not_found_device_removed(
-        self, mock_default, mock_devices
-    ):
+    def test_resolve_name_not_found_device_removed(self, mock_default, mock_devices):
         """#3: Device removed — reset to default, name cleared, runtime tracking cleared."""
         config = {"audio_device": 17, "audio_device_name": LOOPBACK_NAME}
         ais = make_ais(config=config)
@@ -149,9 +141,7 @@ class TestResolveDeviceFromName:
             AudioInputSource._last_device_name = None
             AudioInputSource._last_active = None
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_resolve_empty_name_skips_resolution(self, mock_devices):
         """#4: Empty name string — skip resolution, use index as-is."""
         config = {"audio_device": 17, "audio_device_name": ""}
@@ -162,9 +152,7 @@ class TestResolveDeviceFromName:
         # input_devices should not even be called when name is empty
         mock_devices.assert_not_called()
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_resolve_no_name_key_skips_resolution(self, mock_devices):
         """#5: No audio_device_name key at all (schema default applies)."""
         config = {"audio_device": 17}
@@ -174,9 +162,7 @@ class TestResolveDeviceFromName:
         assert ais._config["audio_device"] == 17
         mock_devices.assert_not_called()
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_resolve_partial_match_truncated_name(self, mock_devices):
         """#6: Truncated name finds match via partial matching."""
         truncated_name = "Windows WASAPI: Speakers (Realtek High Def"
@@ -187,9 +173,7 @@ class TestResolveDeviceFromName:
         # Should find index 17 via partial match
         assert ais._config["audio_device"] == 17
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_SIMILAR_NAMES
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_SIMILAR_NAMES)
     def test_resolve_prefers_exact_over_partial(self, mock_devices):
         """#7: Exact match at index 1 preferred over partial at index 2."""
         name = "Windows WASAPI: Microphone (Realtek)"
@@ -200,12 +184,8 @@ class TestResolveDeviceFromName:
         assert ais._config["audio_device"] == 1
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
-    def test_resolve_saved_index_invalid_name_found(
-        self, mock_devices, mock_save
-    ):
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
+    def test_resolve_saved_index_invalid_name_found(self, mock_devices, mock_save):
         """#8: Saved index 99 invalid but name found at 17."""
         ledfx = make_mock_ledfx()
         config = {"audio_device": 99, "audio_device_name": LOOPBACK_NAME}
@@ -216,9 +196,7 @@ class TestResolveDeviceFromName:
         mock_save.assert_called_once()
 
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_resolve_saved_index_invalid_name_not_found(
         self, mock_devices, mock_default
     ):
@@ -239,9 +217,7 @@ class TestResolveDeviceFromName:
         "input_devices",
         return_value=DEVICES_INDEX_VALID_NAME_WRONG,
     )
-    def test_resolve_index_valid_but_wrong_device(
-        self, mock_devices, mock_save
-    ):
+    def test_resolve_index_valid_but_wrong_device(self, mock_devices, mock_save):
         """#10: Index 17 valid but points to wrong device — name search finds 18."""
         ledfx = make_mock_ledfx()
         config = {"audio_device": 17, "audio_device_name": LOOPBACK_NAME}
@@ -260,18 +236,14 @@ class TestResolveDeviceFromName:
 class TestLegacyUpgradePath:
     """Verify seamless upgrade from index-only configs."""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
         return_value=tuple(DEVICES_BEFORE.keys()),
     )
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_legacy_config_no_name_field(
-        self, mock_default, mock_valid, mock_devices
-    ):
+    def test_legacy_config_no_name_field(self, mock_default, mock_valid, mock_devices):
         """#11: Config with only audio_device — schema defaults audio_device_name to ''."""
         schema = AudioInputSource.AUDIO_CONFIG_SCHEMA.fget()
         config = schema({"audio_device": 17})
@@ -279,9 +251,7 @@ class TestLegacyUpgradePath:
         assert config["audio_device"] == 17
         assert config["audio_device_name"] == ""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
@@ -299,12 +269,8 @@ class TestLegacyUpgradePath:
         assert config["audio_device_name"] == ""
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
-    def test_legacy_upgrade_name_persisted_on_activation(
-        self, mock_devices, mock_save
-    ):
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
+    def test_legacy_upgrade_name_persisted_on_activation(self, mock_devices, mock_save):
         """#13: After activation with legacy config, name is persisted."""
         ledfx = make_mock_ledfx({"audio_device": 17})
         config = {"audio_device": 17, "audio_device_name": ""}
@@ -316,12 +282,8 @@ class TestLegacyUpgradePath:
         assert ais._config["audio_device_name"] == LOOPBACK_NAME
         mock_save.assert_called_once()
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
-    def test_legacy_upgrade_name_not_persisted_for_invalid_device(
-        self, mock_devices
-    ):
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
+    def test_legacy_upgrade_name_not_persisted_for_invalid_device(self, mock_devices):
         """#14: Activation with invalid index — name not persisted (empty)."""
         config = {"audio_device": 999, "audio_device_name": ""}
         ais = make_ais(config=config)
@@ -334,9 +296,7 @@ class TestLegacyUpgradePath:
     @patch.object(
         AudioInputSource, "input_devices", return_value=DEVICES_AFTER_USB_ADDED
     )
-    def test_legacy_upgrade_second_startup_uses_name(
-        self, mock_devices, mock_save
-    ):
+    def test_legacy_upgrade_second_startup_uses_name(self, mock_devices, mock_save):
         """#15: First boot persists name, second boot resolves by name to new index."""
         # Simulate second boot: name was persisted, but indices shifted
         ledfx = make_mock_ledfx()
@@ -355,9 +315,7 @@ class TestLegacyUpgradePath:
 class TestAudioDevicesApi:
     """API endpoint tests for name persistence."""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
@@ -379,17 +337,13 @@ class TestAudioDevicesApi:
             == "Windows WASAPI: Stereo Mix (Realtek High Definition Audio)"
         )
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
         return_value=tuple(DEVICES_BEFORE.keys()),
     )
-    def test_api_put_invalid_index_not_in_devices(
-        self, mock_valid, mock_devices
-    ):
+    def test_api_put_invalid_index_not_in_devices(self, mock_valid, mock_devices):
         """#17: PUT with index not in valid_indexes — name not added."""
         index = 999
         valid_indexes = AudioInputSource.valid_device_indexes()
@@ -397,25 +351,24 @@ class TestAudioDevicesApi:
         assert index not in valid_indexes
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
         return_value=tuple(DEVICES_BEFORE.keys()),
     )
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_api_put_device_change_clears_stale_name(
+    def test_api_put_device_change_replaces_stale_name(
         self, mock_default, mock_valid, mock_devices, mock_save
     ):
-        """PUT with new audio_device must not name-match back to old device.
+        """PUT with new audio_device must replace any stale persisted name.
 
         Regression test: when config already has audio_device=17 with
         audio_device_name pointing to loopback, and the frontend sends
-        audio_device=5, the merge used to leave the stale name in place.
-        _resolve_device_from_name() would then find the old device by name
-        and override the user's selection back to 17.
+        audio_device=5, the merged config passed to update_config() must carry
+        the newly selected device's current name. That preserves cross-session
+        recovery while still preventing the old persisted name from overriding
+        the user's explicit live selection.
         """
         from ledfx.api.config import ConfigEndpoint
 
@@ -437,7 +390,7 @@ class TestAudioDevicesApi:
         # Wire up a mock AudioInputSource that records the config it receives
         mock_ais = make_ais(config=dict(existing_audio), ledfx=mock_ledfx)
         received_configs = []
-        original_update = AudioInputSource.update_config
+        original_update = AudioInputSource.update_config  # noqa: F841
 
         def capture_update(self_ais, cfg):
             received_configs.append(dict(cfg))
@@ -452,35 +405,57 @@ class TestAudioDevicesApi:
         endpoint.update_config({"audio": {"audio_device": 5}})
 
         # The merged config passed to update_config must have the new index
-        # and a cleared name so _resolve_device_from_name() won't override it
+        # and the new device's name, not the stale persisted name.
         assert len(received_configs) == 1
         merged = received_configs[0]
         assert merged["audio_device"] == 5
-        assert merged["audio_device_name"] == ""
+        assert (
+            merged["audio_device_name"]
+            == "Windows WASAPI: Stereo Mix (Realtek High Definition Audio)"
+        )
 
+
+class TestSendspinDeviceListEvent:
+    """Sendspin device-list changes should notify the frontend to requery."""
+
+    @patch("ledfx.sendspin.SENDSPIN_AVAILABLE", True)
     @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
+        AudioInputSource,
+        "valid_device_indexes",
+        side_effect=[(0, 1, 2), (0, 1, 2, 99)],
     )
+    def test_load_sendspin_servers_fires_device_list_changed(self, mock_valid):
+        core = object.__new__(LedFxCore)
+        core.config = {"sendspin_servers": {"demo": {"url": "ws://demo"}}}
+        core.events = MagicMock()
+
+        from ledfx.effects.audio import SENDSPIN_SERVERS
+
+        original_servers = dict(SENDSPIN_SERVERS)
+        try:
+            core._load_sendspin_servers()
+        finally:
+            SENDSPIN_SERVERS.clear()
+            SENDSPIN_SERVERS.update(original_servers)
+
+        fired_event = core.events.fire_event.call_args[0][0]
+        assert isinstance(fired_event, AudioDeviceListChangedEvent)
+
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
         return_value=tuple(DEVICES_BEFORE.keys()),
     )
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_api_get_returns_name(
-        self, mock_default, mock_valid, mock_devices
-    ):
+    def test_api_get_returns_name(self, mock_default, mock_valid, mock_devices):
         """#18: GET response includes active_device_name."""
         schema = AudioInputSource.AUDIO_CONFIG_SCHEMA.fget()
-        audio_config = schema(
-            {"audio_device": 17, "audio_device_name": LOOPBACK_NAME}
-        )
+        audio_config = schema({"audio_device": 17, "audio_device_name": LOOPBACK_NAME})
 
         response = {}
         response["active_device_index"] = audio_config["audio_device"]
-        response["active_device_name"] = audio_config.get(
-            "audio_device_name", ""
-        )
+        response["active_device_name"] = audio_config.get("audio_device_name", "")
 
         assert response["active_device_index"] == 17
         assert response["active_device_name"] == LOOPBACK_NAME
@@ -495,24 +470,18 @@ class TestUpdateDeviceConfig:
     """Config save helper tests."""
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_update_device_config_writes_name(self, mock_devices, mock_save):
         """#19: Valid device_idx — both audio_device and audio_device_name set."""
         ledfx = make_mock_ledfx()
-        ais = make_ais(
-            config={"audio_device": 0, "audio_device_name": ""}, ledfx=ledfx
-        )
+        ais = make_ais(config={"audio_device": 0, "audio_device_name": ""}, ledfx=ledfx)
         ais._update_device_config(17)
 
         assert ais._config["audio_device"] == 17
         assert ais._config["audio_device_name"] == LOOPBACK_NAME
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_update_device_config_clears_name_for_invalid(
         self, mock_devices, mock_save
     ):
@@ -528,15 +497,11 @@ class TestUpdateDeviceConfig:
         assert ais._config["audio_device_name"] == ""
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_update_device_config_saves_to_disk(self, mock_devices, mock_save):
         """#21: With _ledfx attached — save_config is called."""
         ledfx = make_mock_ledfx()
-        ais = make_ais(
-            config={"audio_device": 0, "audio_device_name": ""}, ledfx=ledfx
-        )
+        ais = make_ais(config={"audio_device": 0, "audio_device_name": ""}, ledfx=ledfx)
         ais._update_device_config(17)
 
         mock_save.assert_called_once_with(
@@ -544,14 +509,10 @@ class TestUpdateDeviceConfig:
             config_dir=ledfx.config_dir,
         )
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_update_device_config_no_ledfx_no_crash(self, mock_devices):
         """_update_device_config without _ledfx doesn't crash."""
-        ais = make_ais(
-            config={"audio_device": 0, "audio_device_name": ""}, ledfx=None
-        )
+        ais = make_ais(config={"audio_device": 0, "audio_device_name": ""}, ledfx=None)
         ais._update_device_config(17)
 
         assert ais._config["audio_device"] == 17
@@ -571,9 +532,7 @@ class TestHandleDeviceListChangeIntegration:
         AudioInputSource, "input_devices", return_value=DEVICES_AFTER_USB_ADDED
     )
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_hotplug_recovery_updates_name(
-        self, mock_default, mock_devices, mock_save
-    ):
+    def test_hotplug_recovery_updates_name(self, mock_default, mock_devices, mock_save):
         """#22: Device shifts — _update_device_config persists new name."""
         ledfx = make_mock_ledfx()
         ais = make_ais(
@@ -588,9 +547,7 @@ class TestHandleDeviceListChangeIntegration:
         assert ais._config["audio_device_name"] == LOOPBACK_NAME
 
     @patch("ledfx.effects.audio.save_config")
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_AFTER_REMOVAL
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_AFTER_REMOVAL)
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
     def test_hotplug_device_removed_uses_fallback(
         self, mock_default, mock_devices, mock_save
@@ -626,18 +583,14 @@ class TestHandleDeviceListChangeIntegration:
 class TestGetDeviceIndexByName:
     """Name matching logic tests."""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_exact_match_preferred(self, mock_devices):
         """#25: Exact name match returns correct index."""
         ais = make_ais()
         result = ais.get_device_index_by_name(LOOPBACK_NAME)
         assert result == 17
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_partial_match_stored_name_is_substring(self, mock_devices):
         """#26: Truncated stored name matches as substring."""
         ais = make_ais()
@@ -645,18 +598,14 @@ class TestGetDeviceIndexByName:
         result = ais.get_device_index_by_name(truncated)
         assert result == 17
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_no_match_returns_negative_one(self, mock_devices):
         """#27: No match returns -1."""
         ais = make_ais()
         result = ais.get_device_index_by_name("Totally Nonexistent Device XYZ")
         assert result == -1
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_empty_string_returns_negative_one(self, mock_devices):
         """#28: Empty string returns -1 (matches everything as substring, but
         get_device_index_by_name tries exact first, then substring)."""
@@ -667,9 +616,7 @@ class TestGetDeviceIndexByName:
         # The resolver already guards against this.
         assert isinstance(result, int)
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_case_sensitive_matching(self, mock_devices):
         """#29: Device name matching is case-sensitive."""
         ais = make_ais()
@@ -678,9 +625,7 @@ class TestGetDeviceIndexByName:
         # No exact match expected; case-sensitive matching means no match
         assert result == -1
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_SIMILAR_NAMES
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_SIMILAR_NAMES)
     def test_partial_match_avoids_false_positive(self, mock_devices):
         """#30: Short name 'Microphone' is substring of all — returns longest match."""
         ais = make_ais()
@@ -697,9 +642,7 @@ class TestGetDeviceIndexByName:
 class TestRegressionGuards:
     """Ensure new code doesn't break existing behavior."""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
@@ -717,18 +660,14 @@ class TestRegressionGuards:
         assert "audio_device_name" in config
         assert config["audio_device_name"] == ""
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
         return_value=tuple(DEVICES_BEFORE.keys()),
     )
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_schema_allows_extra_keys(
-        self, mock_default, mock_valid, mock_devices
-    ):
+    def test_schema_allows_extra_keys(self, mock_default, mock_valid, mock_devices):
         """#32: ALLOW_EXTRA still works — other audio config fields not lost."""
         schema = AudioInputSource.AUDIO_CONFIG_SCHEMA.fget()
         config = schema({"audio_device": 17, "custom_field": "preserved"})
@@ -741,16 +680,12 @@ class TestRegressionGuards:
         return_value=tuple(DEVICES_BEFORE.keys()),
     )
     @patch.object(AudioInputSource, "default_device_index", return_value=0)
-    def test_device_index_validator_unchanged_behavior(
-        self, mock_default, mock_valid
-    ):
+    def test_device_index_validator_unchanged_behavior(self, mock_default, mock_valid):
         """#33: Validator returns value for valid index, default for invalid."""
         assert AudioInputSource.device_index_validator(17) == 17
         assert AudioInputSource.device_index_validator(999) == 0
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     def test_resolve_still_works_without_name(self, mock_devices):
         """#34: Full resolution path works with audio_device_name=''."""
         config = {"audio_device": 17, "audio_device_name": ""}
@@ -760,9 +695,7 @@ class TestRegressionGuards:
         # No change — index preserved
         assert ais._config["audio_device"] == 17
 
-    @patch.object(
-        AudioInputSource, "input_devices", return_value=DEVICES_BEFORE
-    )
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
     @patch.object(
         AudioInputSource,
         "valid_device_indexes",
@@ -792,9 +725,7 @@ class TestRegressionGuards:
         ais = make_ais(config={"audio_device": 0, "audio_device_name": ""})
         ais._update_device_config(0)
 
-        assert (
-            ais._config["audio_device_name"] == "WEB AUDIO: browser-client-123"
-        )
+        assert ais._config["audio_device_name"] == "WEB AUDIO: browser-client-123"
 
     @patch.object(
         AudioInputSource,
@@ -808,6 +739,59 @@ class TestRegressionGuards:
         ais = make_ais(config={"audio_device": 0, "audio_device_name": ""})
         ais._update_device_config(0)
 
-        assert (
-            ais._config["audio_device_name"] == "SENDSPIN: my-sendspin-server"
+        assert ais._config["audio_device_name"] == "SENDSPIN: my-sendspin-server"
+
+
+# ===========================================================================
+# Partial-update merge — update_config() must not reset the device
+# ===========================================================================
+
+
+class TestPartialUpdatePreservesDevice:
+    """A partial audio update (e.g. delay-only) must keep the selected device.
+
+    update_config() re-validates the incoming dict through AUDIO_CONFIG_SCHEMA.
+    When the caller passes only the field they changed (the UI sends
+    ``{"delay_ms": N}``), the schema injects defaults for every absent key:
+    ``audio_device`` falls back to the default device and ``audio_device_name``
+    to ``""``. The name-based restore that runs afterwards can't recover the
+    selection because the name it relied on has already been wiped, so the
+    active device silently switches to the default input.
+
+    update_config() now merges the partial update over the existing config
+    before validation, so untouched keys keep their values.
+    """
+
+    @patch.object(AudioInputSource, "_resolve_device_from_name", autospec=True)
+    @patch.object(AudioInputSource, "_should_always_keep_active", return_value=False)
+    @patch.object(AudioInputSource, "input_devices", return_value=DEVICES_BEFORE)
+    @patch.object(
+        AudioInputSource,
+        "valid_device_indexes",
+        return_value=tuple(DEVICES_BEFORE.keys()),
+    )
+    @patch.object(AudioInputSource, "default_device_index", return_value=0)
+    def test_delay_only_update_keeps_selected_device(
+        self,
+        mock_default,
+        mock_valid,
+        mock_devices,
+        mock_keep_active,
+        mock_resolve,
+    ):
+        """A delay-only update keeps audio_device and audio_device_name."""
+        ais = make_ais(
+            config={
+                "audio_device": 17,
+                "audio_device_name": LOOPBACK_NAME,
+                "delay_ms": 0,
+            },
+            ledfx=make_mock_ledfx(),
         )
+        ais._callbacks = []
+
+        ais.update_config({"delay_ms": 200})
+
+        assert ais._config["audio_device"] == 17
+        assert ais._config["audio_device_name"] == LOOPBACK_NAME
+        assert ais._config["delay_ms"] == 200

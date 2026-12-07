@@ -3,7 +3,9 @@ import queue
 import threading
 import time
 from collections import deque
-from functools import cached_property, lru_cache
+from collections.abc import Callable
+from functools import cache, cached_property, lru_cache
+from typing import ClassVar
 
 import aubio
 import numpy as np
@@ -17,7 +19,7 @@ from ledfx.config import save_config
 from ledfx.effects import Effect
 from ledfx.effects.math import ExpFilter
 from ledfx.effects.melbank import FFT_SIZE, MIC_RATE, Melbanks
-from ledfx.events import AudioDeviceChangeEvent, Event
+from ledfx.events import AudioDeviceChangeEvent, AudioSourceErrorEvent, Event
 from ledfx.sendspin import SENDSPIN_AVAILABLE
 from ledfx.sendspin.config import is_always_on as is_sendspin_always_on
 
@@ -34,7 +36,7 @@ class AudioInputSource:
     _audio_stream_active = False
     _audio = None
     _stream = None
-    _callbacks = []
+    _callbacks: ClassVar[list[Callable[[], None]]] = []
     _audioWindowSize = 4
     _processed_audio_sample = None
     _volume = -90
@@ -88,9 +90,7 @@ class AudioInputSource:
                 was_active = AudioInputSource._audio_stream_active
 
                 if was_active:
-                    _LOGGER.info(
-                        "Stopping audio stream before device list refresh..."
-                    )
+                    _LOGGER.info("Stopping audio stream before device list refresh...")
                     # Cache and clear inside lock (atomic operation)
                     stream_to_close = AudioInputSource._stream
                     AudioInputSource._stream = None
@@ -101,10 +101,8 @@ class AudioInputSource:
                 try:
                     stream_to_close.stop()
                     stream_to_close.close()
-                except Exception as e:
-                    _LOGGER.warning(
-                        "Error closing stream during refresh: %s", e
-                    )
+                except Exception as e:  # noqa: BLE001
+                    _LOGGER.warning("Error closing stream during refresh: %s", e)
 
             try:
                 # Force PortAudio to rescan devices by terminating and reinitializing
@@ -113,7 +111,7 @@ class AudioInputSource:
                 # Clear the device list cache
                 AudioInputSource._device_list_cache = None
                 _LOGGER.info("Audio device list refreshed")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 _LOGGER.warning("Failed to refresh audio device list: %s", e)
 
             return was_active
@@ -136,7 +134,7 @@ class AudioInputSource:
                 config_dir=self._ledfx.config_dir,
             )
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Failed to persist audio config: %s", e)
             return False
 
@@ -193,7 +191,7 @@ class AudioInputSource:
             # Try to reactivate with current config anyway
             try:
                 self.activate()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 _LOGGER.error(
                     "Failed to reactivate audio stream after device change: %s",
                     e,
@@ -209,6 +207,30 @@ class AudioInputSource:
         found_idx = self.get_device_index_by_name(last_device_name)
 
         if found_idx == -1:
+            # For Sendspin virtual devices, never silently switch to a real
+            # audio device — they may simply be temporarily unreachable rather
+            # than permanently removed.  Notify the frontend instead.
+            if last_device_name and last_device_name.startswith("SENDSPIN:"):
+                _LOGGER.warning(
+                    "Sendspin audio device '%s' not found after device list "
+                    "change. Not falling back to default audio device.",
+                    last_device_name,
+                )
+
+                self._ledfx.events.fire_event(
+                    AudioSourceErrorEvent(
+                        error_type="sendspin_device_not_found",
+                        message=(
+                            f"Sendspin audio source "
+                            f"'{last_device_name[len('SENDSPIN:') :].strip()}' "
+                            "is no longer available. Check your Sendspin server "
+                            "or select a different audio source."
+                        ),
+                        device_name=last_device_name,
+                    )
+                )
+                return
+
             _LOGGER.warning(
                 "Previously active device '%s' no longer available after device list change. "
                 "Will use default device.",
@@ -251,7 +273,7 @@ class AudioInputSource:
         try:
             _LOGGER.info("Reactivating audio stream after device list refresh")
             self.activate()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             _LOGGER.error(
                 "Failed to reactivate audio stream after device change: %s", e
             )
@@ -262,10 +284,24 @@ class AudioInputSource:
         Validates device index in case the saved setting is no longer valid.
         Accepts None (schema default) and resolves to the default device.
         """
-        if val is not None and val in AudioInputSource.valid_device_indexes():
+        valid = AudioInputSource.valid_device_indexes()
+        _LOGGER.debug(
+            "device_index_validator: val=%s valid_indexes=%s",
+            val,
+            valid,
+        )
+        if val is not None and val in valid:
+            _LOGGER.debug("device_index_validator: accepted %s as-is", val)
             return val
         else:
-            return AudioInputSource.default_device_index()
+            default = AudioInputSource.default_device_index()
+            _LOGGER.warning(
+                "device_index_validator: val=%s not in valid indexes — "
+                "falling back to default %s",
+                val,
+                default,
+            )
+            return default
 
     @staticmethod
     def valid_device_indexes():
@@ -295,9 +331,7 @@ class AudioInputSource:
         if len(device_list) == 0 or default_output_device_idx == -1:
             _LOGGER.warning("No audio output devices found.")
         else:
-            default_output_device_name = device_list[
-                default_output_device_idx
-            ]["name"]
+            default_output_device_name = device_list[default_output_device_idx]["name"]
 
             # We need to run over the device list looking for the target devices name
             _LOGGER.debug(
@@ -397,6 +431,11 @@ class AudioInputSource:
         }
 
     @staticmethod
+    def get_index_name(index):
+        devices = AudioInputSource.input_devices()
+        return devices.get(index, "")
+
+    @staticmethod
     @property
     def AUDIO_CONFIG_SCHEMA():
         AudioInputSource.valid_device_indexes()
@@ -482,8 +521,34 @@ class AudioInputSource:
             self._persist_config()
             return
 
-        # Device not found by name at all — reset to default so we don't
-        # silently open a different device that now occupies the stale index.
+        # Device not found by name at all.
+        # For Sendspin virtual devices: do NOT fall back to a real audio device.
+        # Silently switching to a microphone/loopback when the user intended
+        # Sendspin is confusing and hard to diagnose.  Report the error and
+        # leave the config unchanged so the user can fix it.
+        if saved_name.startswith("SENDSPIN:"):
+            _LOGGER.warning(
+                "Sendspin audio device '%s' not found in current device list "
+                "(server may be removed or SENDSPIN_SERVERS not yet loaded). "
+                "Not falling back to default audio device.",
+                saved_name,
+            )
+
+            self._ledfx.events.fire_event(
+                AudioSourceErrorEvent(
+                    error_type="sendspin_device_not_found",
+                    message=(
+                        f"Sendspin audio source '{saved_name[len('SENDSPIN:') :].strip()}' "
+                        "not found. Check your Sendspin server configuration or "
+                        "select a different audio source."
+                    ),
+                    device_name=saved_name,
+                )
+            )
+            return
+
+        # For regular devices: reset to default so we don't silently open a
+        # different device that now occupies the stale index.
         default_idx = self.default_device_index()
         _LOGGER.warning(
             "Saved audio device '%s' not found in current device list. "
@@ -500,10 +565,40 @@ class AudioInputSource:
         self._persist_config()
 
     def update_config(self, config):
-        """Deactivate the audio, update the config, the reactivate"""
-        if AudioInputSource._audio_stream_active:
+        """Deactivate the audio, update the config, then reactivate"""
+        # Merge the incoming (possibly partial) update over the existing config
+        # before validation. Without this, a partial update such as
+        # {"delay_ms": N} re-validates a bare dict and the schema injects
+        # defaults for every absent key (audio_device -> the default device,
+        # audio_device_name -> ""), silently resetting the active device. The
+        # name-based restore below cannot recover it because the name has
+        # already been cleared.
+        if hasattr(self, "_config") and isinstance(self._config, dict):
+            config = {**self._config, **config}
+        new_config = self.AUDIO_CONFIG_SCHEMA.fget()(config)
+
+        device_changing = False
+        pipeline_changing = False
+        # work out if it is new. during first start, there will be no self._config
+        if hasattr(self, "_config"):
+            old_config = self._config
+            # Pipeline-affecting keys require rebuilding internal audio objects even when the audio stream should stay active.
+            _PIPELINE_KEYS = ("delay_ms", "sample_rate", "fft_size")
+            pipeline_changing = any(
+                old_config.get(k) != new_config.get(k) for k in _PIPELINE_KEYS
+            )
+
+            if old_config.get("audio_device") != new_config.get("audio_device"):
+                device_changing = True
+        else:
+            old_config = None
+
+        if AudioInputSource._audio_stream_active and (
+            device_changing or pipeline_changing
+        ):
             self.deactivate()
-        self._config = self.AUDIO_CONFIG_SCHEMA.fget()(config)
+
+        self._config = new_config
         # Resolve device by name if available (handles index drift across restarts)
         self._resolve_device_from_name()
 
@@ -513,8 +608,9 @@ class AudioInputSource:
             last_active = AudioInputSource._last_active
 
         # Activate outside the lock to avoid deadlock
-        should_always_on = self._should_always_keep_active()
-        if len(self._callbacks) != 0 or should_always_on:
+        if (
+            len(self._callbacks) != 0 or self._should_always_keep_active()
+        ) and not AudioInputSource._audio_stream_active:
             self.activate()
 
         # Check if device changed and fire event if needed
@@ -548,9 +644,7 @@ class AudioInputSource:
             try:
                 self._audio = sd
             except OSError as Error:
-                _LOGGER.critical(
-                    "Sounddevice error: %s. Shutting down.", Error
-                )
+                _LOGGER.critical("Sounddevice error: %s. Shutting down.", Error)
                 self._ledfx.stop()
 
         # Enumerate all of the input devices and find the one matching the
@@ -583,13 +677,42 @@ class AudioInputSource:
             )
         _LOGGER.debug("********************************************")
         device_idx = self._config["audio_device"]
+        _LOGGER.info(
+            "_activate_inner: configured audio_device=%s "
+            "audio_device_name=%r valid_indexes=%s",
+            device_idx,
+            self._config.get("audio_device_name", ""),
+            valid_device_indexes,
+        )
 
         if device_idx not in valid_device_indexes:
+            configured_name = self._config.get("audio_device_name", "")
+            # For Sendspin virtual devices, never fall back to a real audio
+            # device — notify the frontend so the user can take action.
+            if configured_name.startswith("SENDSPIN:"):
+                _LOGGER.warning(
+                    "Sendspin audio device '%s' (index %s) is not available. "
+                    "Not falling back to default audio device.",
+                    configured_name,
+                    device_idx,
+                )
+
+                self._ledfx.events.fire_event(
+                    AudioSourceErrorEvent(
+                        error_type="sendspin_device_unavailable",
+                        message=(
+                            f"Sendspin audio source '{configured_name[len('SENDSPIN:') :].strip()}' "
+                            "is not available. Check your Sendspin server configuration "
+                            "or select a different audio source."
+                        ),
+                        device_name=configured_name,
+                    )
+                )
+                return
+
             # Configured device is invalid — resolve the default now
             default_device = self.default_device_index()
-            if device_idx is not None and device_idx > max(
-                valid_device_indexes
-            ):
+            if device_idx is not None and device_idx > max(valid_device_indexes):
                 _LOGGER.warning(
                     "Audio device index %s out of range (max valid: %s). "
                     "Falling back to default device index %s",
@@ -617,22 +740,18 @@ class AudioInputSource:
         # Setup a pre-emphasis filter to balance the input volume of lows to highs
         self.pre_emphasis = aubio.digital_filter(3)
         # depending on the coeffs type, we need to use different pre_emphasis values to make em work better. allegedly.
-        selected_coeff = self._ledfx.config["melbanks"]["coeffs_type"]
+        selected_coeff = self._ledfx.config.get("melbanks", {}).get(
+            "coeffs_type", "matt_mel"
+        )
         if selected_coeff == "matt_mel":
             _LOGGER.debug("Using matt_mel settings for pre-emphasis.")
-            self.pre_emphasis.set_biquad(
-                0.8268, -1.6536, 0.8268, -1.6536, 0.6536
-            )
+            self.pre_emphasis.set_biquad(0.8268, -1.6536, 0.8268, -1.6536, 0.6536)
         elif selected_coeff == "scott_mel":
             _LOGGER.debug("Using scott_mel settings for pre-emphasis.")
-            self.pre_emphasis.set_biquad(
-                1.3662, -1.9256, 0.5621, -1.9256, 0.9283
-            )
+            self.pre_emphasis.set_biquad(1.3662, -1.9256, 0.5621, -1.9256, 0.9283)
         else:
             _LOGGER.debug("Using generic settings for pre-emphasis")
-            self.pre_emphasis.set_biquad(
-                0.85870, -1.71740, 0.85870, -1.71605, 0.71874
-            )
+            self.pre_emphasis.set_biquad(0.85870, -1.71740, 0.85870, -1.71605, 0.71874)
 
         freq_domain_length = (self._config["fft_size"] // 2) + 1
 
@@ -708,14 +827,11 @@ class AudioInputSource:
                 channels = 1
 
             if hostapis[device["hostapi"]]["name"] == "WEB AUDIO":
-                ledfx.api.websocket.ACTIVE_AUDIO_STREAM = (
-                    AudioInputSource._stream
-                ) = WebAudioStream(
-                    device["client"], self._audio_sample_callback
+                ledfx.api.websocket.ACTIVE_AUDIO_STREAM = AudioInputSource._stream = (
+                    WebAudioStream(device["client"], self._audio_sample_callback)
                 )
             elif (
-                SENDSPIN_AVAILABLE
-                and hostapis[device["hostapi"]]["name"] == "SENDSPIN"
+                SENDSPIN_AVAILABLE and hostapis[device["hostapi"]]["name"] == "SENDSPIN"
             ):
                 from ledfx.sendspin.stream import SendspinAudioStream
 
@@ -727,6 +843,7 @@ class AudioInputSource:
                     device["sendspin_config"],
                     self._audio_sample_callback,
                     instance_id=self._ledfx.config.get("instance_id", ""),
+                    ledfx=self._ledfx,
                 )
             else:
                 AudioInputSource._stream = self._audio.InputStream(
@@ -736,8 +853,7 @@ class AudioInputSource:
                     dtype=np.float32,
                     latency="low",
                     blocksize=int(
-                        device["default_samplerate"]
-                        / self._config["sample_rate"]
+                        device["default_samplerate"] / self._config["sample_rate"]
                     ),
                     # only pass channels if we set it to something other than None
                     **({"channels": channels} if channels is not None else {}),
@@ -766,7 +882,7 @@ class AudioInputSource:
                 try:
                     sd._terminate()
                     sd._initialize()
-                except Exception as reinit_err:
+                except Exception as reinit_err:  # noqa: BLE001
                     _LOGGER.warning("PortAudio reinit failed: %s", reinit_err)
                     return False
             try:
@@ -791,9 +907,7 @@ class AudioInputSource:
             if not current_name or current_idx is None:
                 return
 
-            name_changed = (
-                self._config.get("audio_device_name", "") != current_name
-            )
+            name_changed = self._config.get("audio_device_name", "") != current_name
             idx_changed = self._config.get("audio_device") != current_idx
 
             if name_changed or idx_changed:
@@ -814,9 +928,7 @@ class AudioInputSource:
             persist_device_name_if_needed()
             return
 
-        _LOGGER.info(
-            "Reinitializing PortAudio and retrying device [%s]...", device_idx
-        )
+        _LOGGER.info("Reinitializing PortAudio and retrying device [%s]...", device_idx)
         if try_open_device(device_idx, reinit=True):
             _LOGGER.info(
                 "Audio device [%s] opened successfully after PortAudio reinit.",
@@ -857,22 +969,30 @@ class AudioInputSource:
 
     def _should_always_keep_active(self):
         """Check if the current audio source should stay active regardless of subscribers."""
-        if not self._ledfx.config.get("sendspin_always_on", False):
+        sendspin_always_on = self._ledfx.config.get("sendspin_always_on", True)
+        if not sendspin_always_on:
             return False
-        device_idx = self._config.get("audio_device")
-        return is_sendspin_always_on(
+
+        configured_name = (
+            self._config.get("audio_device_name") if hasattr(self, "_config") else ""
+        )
+        if isinstance(configured_name, str) and configured_name.startswith("SENDSPIN:"):
+            return True
+
+        device_idx = (
+            self._config.get("audio_device") if hasattr(self, "_config") else None
+        )
+        result = is_sendspin_always_on(
             device_idx,
             self.query_devices,
             self.query_hostapis,
         )
+        return result
 
     def subscribe(self, callback):
         """Registers a callback with the input source"""
         self._callbacks.append(callback)
-        if (
-            len(self._callbacks) > 0
-            and not AudioInputSource._audio_stream_active
-        ):
+        if len(self._callbacks) > 0 and not AudioInputSource._audio_stream_active:
             self.activate()
         if self._timer is not None:
             self._timer.cancel()
@@ -882,11 +1002,6 @@ class AudioInputSource:
         """Unregisters a callback with the input source"""
         if callback in self._callbacks:
             self._callbacks.remove(callback)
-        if self._should_always_keep_active():
-            _LOGGER.debug(
-                "Sendspin always-on active, skipping deactivate timer"
-            )
-            return
         if (
             len(self._callbacks) <= self._subscriber_threshold
             and AudioInputSource._audio_stream_active
@@ -934,11 +1049,10 @@ class AudioInputSource:
         for key, value in devices.items():
             # Case 1: Stored name is substring of current device name
             # This handles truncation where stored name is shorter
-            if device_name in value:
+            if device_name in value and len(value) > best_match_len:
                 # Prefer longer matches to find the most specific device
-                if len(value) > best_match_len:
-                    best_match_idx = key
-                    best_match_len = len(value)
+                best_match_idx = key
+                best_match_len = len(value)
 
         if best_match_idx != -1:
             _LOGGER.debug(
@@ -1005,7 +1119,6 @@ class AudioInputSource:
 
     def _invalidate_caches(self):
         """Invalidates the necessary cache"""
-        pass
 
     def pre_process_audio(self):
         """
@@ -1029,14 +1142,10 @@ class AudioInputSource:
 
             # Perform a pre-emphasis to balance the highs and lows
             if self.pre_emphasis:
-                self._processed_audio_sample = self.pre_emphasis(
-                    self._raw_audio_sample
-                )
+                self._processed_audio_sample = self.pre_emphasis(self._raw_audio_sample)
 
             # Pass into the phase vocoder to get a windowed FFT
-            self._frequency_domain = self._phase_vocoder(
-                self._processed_audio_sample
-            )
+            self._frequency_domain = self._phase_vocoder(self._processed_audio_sample)
         else:
             self._frequency_domain = self._frequency_domain_null
 
@@ -1058,7 +1167,7 @@ class AudioInputSource:
 
 class AudioAnalysisSource(AudioInputSource):
     # https://aubio.org/doc/latest/pitch_8h.html
-    PITCH_METHODS = [
+    PITCH_METHODS: ClassVar[list[str]] = [
         "yinfft",
         "yin",
         "yinfast",
@@ -1069,7 +1178,7 @@ class AudioAnalysisSource(AudioInputSource):
         "specacf",
     ]
     # https://aubio.org/doc/latest/specdesc_8h.html
-    ONSET_METHODS = [
+    ONSET_METHODS: ClassVar[list[str]] = [
         "energy",
         "hfc",
         "complex",
@@ -1104,7 +1213,7 @@ class AudioAnalysisSource(AudioInputSource):
 
     # some frequency constants
     # beat, bass, mids, high
-    freq_max_mels = [
+    freq_max_mels: ClassVar[list[int]] = [
         100,
         250,
         3000,
@@ -1169,15 +1278,11 @@ class AudioAnalysisSource(AudioInputSource):
                     (
                         i
                         for i, f in enumerate(
-                            self.melbanks.melbank_processors[
-                                2
-                            ].melbank_frequencies
+                            self.melbanks.melbank_processors[2].melbank_frequencies
                         )
                         if f > freq
                     ),
-                    len(
-                        self.melbanks.melbank_processors[2].melbank_frequencies
-                    ),
+                    len(self.melbanks.melbank_processors[2].melbank_frequencies),
                 )
             )
 
@@ -1216,7 +1321,7 @@ class AudioAnalysisSource(AudioInputSource):
         self.volume_beat_now.cache_clear()
         self.bar_oscillator.cache_clear()
 
-    @lru_cache(maxsize=None)
+    @cache  # noqa: B019
     def pitch(self):
         # If our audio handler is returning null, then we just return 0 for midi_value and wait for the device starts sending audio.
         try:
@@ -1225,7 +1330,7 @@ class AudioAnalysisSource(AudioInputSource):
             _LOGGER.warning("%s", e)
             return 0
 
-    @lru_cache(maxsize=None)
+    @cache  # noqa: B019
     def onset(self):
         try:
             return bool(self._onset(self.audio_sample(raw=True))[0])
@@ -1233,7 +1338,7 @@ class AudioAnalysisSource(AudioInputSource):
             _LOGGER.warning("%s", e)
             return 0
 
-    @lru_cache(maxsize=None)
+    @cache  # noqa: B019
     def bpm_beat_now(self):
         """
         Returns True if a beat is expected now based on BPM data
@@ -1244,7 +1349,7 @@ class AudioAnalysisSource(AudioInputSource):
             _LOGGER.warning("%s", e)
             return False
 
-    @lru_cache(maxsize=None)
+    @cache  # noqa: B019
     def volume_beat_now(self):
         """
         Returns True if a beat is expected now based on volume of the beat freq region
@@ -1261,9 +1366,7 @@ class AudioAnalysisSource(AudioInputSource):
         # calculates the % difference of the first value of the channel to the average for the channel
         if sum(self.beat_power_history) > 0:
             difference = (
-                beat_power
-                * self.beat_power_history_len
-                / sum(self.beat_power_history)
+                beat_power * self.beat_power_history_len / sum(self.beat_power_history)
                 - 1
             )
         else:
@@ -1286,9 +1389,7 @@ class AudioAnalysisSource(AudioInputSource):
 
         melbank = self.melbanks.melbanks[2]
 
-        self.freq_power_raw[0] = np.average(
-            melbank[: self.freq_mel_indexes[0]]
-        )
+        self.freq_power_raw[0] = np.average(melbank[: self.freq_mel_indexes[0]])
         self.freq_power_raw[1] = np.average(
             melbank[self.freq_mel_indexes[0] : self.freq_mel_indexes[1]]
         )
@@ -1342,7 +1443,7 @@ class AudioAnalysisSource(AudioInputSource):
         """
         return self.get_freq_power(3, filtered)
 
-    @lru_cache(maxsize=None)
+    @cache  # noqa: B019
     def bar_oscillator(self):
         """
         Returns a float (0<=x<4) corresponding to the position of the beat
@@ -1403,7 +1504,7 @@ class AudioReactiveEffect(Effect):
 
     # this can be used by inheriting classes for power func selection in schema
     # see magnitude or scan effect for examples
-    POWER_FUNCS_MAPPING = {
+    POWER_FUNCS_MAPPING: ClassVar[dict[str, str]] = {
         "Beat": "beat_power",
         "Bass": "bass_power",
         "Lows (beat+bass)": "lows_power",
@@ -1459,7 +1560,6 @@ class AudioReactiveEffect(Effect):
         Callback for when the audio data is updated. Should
         be implemented by subclasses
         """
-        pass
 
     def clear_melbank_freq_props(self):
         """
@@ -1542,7 +1642,7 @@ class AudioReactiveEffect(Effect):
             return 1
         return length
 
-    @lru_cache(maxsize=16)
+    @lru_cache(maxsize=16)  # noqa: B019
     def _melbank_interp_linspaces(self, size):
         old = np.linspace(0, 1, self._input_mel_length)
         new = np.linspace(0, 1, size)
@@ -1560,7 +1660,7 @@ class AudioReactiveEffect(Effect):
             # Replace NaN values with 0
             np.nan_to_num(melbank, copy=False)
 
-    @lru_cache(maxsize=None)
+    @cache  # noqa: B019
     def melbank(self, filtered=False, size=0):
         """
         This little bit of code pulls together information from the effect's
@@ -1571,9 +1671,9 @@ class AudioReactiveEffect(Effect):
         filtered, bool : melbank with smoothed attack and decay
         """
         if filtered:
-            melbank = self.audio.melbanks.melbanks_filtered[
-                self._selected_melbank
-            ][self._melbank_min_idx : self._melbank_max_idx]
+            melbank = self.audio.melbanks.melbanks_filtered[self._selected_melbank][
+                self._melbank_min_idx : self._melbank_max_idx
+            ]
         else:
             melbank = self.audio.melbanks.melbanks[self._selected_melbank][
                 self._melbank_min_idx : self._melbank_max_idx
@@ -1596,12 +1696,10 @@ class AudioReactiveEffect(Effect):
         """
         melbank = self.melbank(**kwargs)
         mel_length = len(melbank)
-        splits = tuple(map(lambda i: int(i * mel_length), [0.2, 0.5]))
+        splits = tuple(int(i * mel_length) for i in [0.2, 0.5])
 
         thirds = np.split(melbank, splits)
 
         # Ensure each third has at least one element to prevent NaN from max/mean
         # on empty arrays (can happen with very narrow frequency ranges)
-        return tuple(
-            arr if len(arr) > 0 else np.array([0.0]) for arr in thirds
-        )
+        return tuple(arr if len(arr) > 0 else np.array([0.0]) for arr in thirds)

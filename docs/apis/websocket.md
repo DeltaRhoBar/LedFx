@@ -17,32 +17,32 @@ New sections are added as new events are commited, but all the pre-existing beha
 
 This functionality is intended to support notification between clients of connect / disconnect and sync actions
 
-```{mermaid}
-  sequenceDiagram
-      participant Client
-      participant ClientEndpoint as ClientEndpoint (/api/clients)
-      participant WebSocketMgr as WebsocketConnection
-      participant EventSystem as Event System
+```mermaid
+sequenceDiagram
+    participant Client
+    participant ClientEndpoint as ClientEndpoint (/api/clients)
+    participant WebSocketMgr as WebsocketConnection
+    participant EventSystem as Event System
 
-      Note over Client,EventSystem: WebSocket Connection Flow
-      Client->>WebSocketMgr: Establish WebSocket connection
-      WebSocketMgr->>WebSocketMgr: Extract client IP from request.remote
-      WebSocketMgr->>WebSocketMgr: Generate UUID for client
-      WebSocketMgr->>WebSocketMgr: Store UUID→IP mapping (thread-safe with map_lock)
-      WebSocketMgr-->>Client: Send JSON {"event_type": "client_id", "client_id": UUID}
-      WebSocketMgr->>EventSystem: Fire ClientConnectedEvent(UUID, IP)
+    Note over Client,EventSystem: WebSocket Connection Flow
+    Client->>WebSocketMgr: Establish WebSocket connection
+    WebSocketMgr->>WebSocketMgr: Extract client IP from request.remote
+    WebSocketMgr->>WebSocketMgr: Generate UUID for client
+    WebSocketMgr->>WebSocketMgr: Store UUID to IP mapping thread-safe with map_lock
+    WebSocketMgr-->>Client: Send JSON {event_type: client_id, client_id: UUID}
+    WebSocketMgr->>EventSystem: Fire ClientConnectedEvent(UUID, IP)
 
-      Note over Client,EventSystem: Client List Retrieval
-      Client->>ClientEndpoint: GET /api/clients
-      ClientEndpoint->>WebSocketMgr: get_all_clients()
-      WebSocketMgr->>WebSocketMgr: Return copy of ip_uid_map (thread-safe)
-      WebSocketMgr-->>ClientEndpoint: UUID→IP mapping dictionary
-      ClientEndpoint-->>Client: HTTP 200 with {"result": client_list}
+    Note over Client,EventSystem: Client List Retrieval
+    Client->>ClientEndpoint: GET /api/clients
+    ClientEndpoint->>WebSocketMgr: get_all_clients()
+    WebSocketMgr->>WebSocketMgr: Return copy of ip_uid_map thread-safe
+    WebSocketMgr-->>ClientEndpoint: UUID to IP mapping dictionary
+    ClientEndpoint-->>Client: HTTP 200 with result client_list
 
-      Note over Client,EventSystem: WebSocket Disconnection Flow
-      Client->>WebSocketMgr: Close WebSocket connection
-      WebSocketMgr->>WebSocketMgr: Remove UUID from ip_uid_map (thread-safe with map_lock)
-      WebSocketMgr->>EventSystem: Fire ClientDisconnectedEvent(UUID, IP)
+    Note over Client,EventSystem: WebSocket Disconnection Flow
+    Client->>WebSocketMgr: Close WebSocket connection
+    WebSocketMgr->>WebSocketMgr: Remove UUID from ip_uid_map thread-safe with map_lock
+    WebSocketMgr->>EventSystem: Fire ClientDisconnectedEvent(UUID, IP)
 ```
 
 On opening a websocket connection the client will be assigned a UID stored along with the client IP address. noting that mulitple client can exist on one IP address. Multiple browser tabs for example.
@@ -90,7 +90,7 @@ Generated when an existing client disconnects its websocket to the backend.
 
 Generated when a client broadcasts a message to other clients. See [Client Management (Client Metadata & Broadcasting)](#client-management-client-metadata--broadcasting) below for details on the new client broadcasting system.
 
-> **Note**: The legacy `client_sync` event has been replaced by the more secure and flexible `client_broadcast` event. See [Client Sync Migration Guide](../developer/client_sync_migration_guide.md) for migration instructions.
+> **Note**: The legacy `client_sync` event has been replaced by the more secure and flexible `client_broadcast` event. See [Client Sync Migration Guide](../developer/dev_notes/client_sync_migration_guide.md) for migration instructions.
 
 ### client rest api
 
@@ -142,13 +142,13 @@ Returns metadata for all active websocket clients
 > **📘 For Client Management**: Client metadata management, broadcasting, and related functionality has been moved to its own comprehensive documentation. See:
 > - [WebSocket Client API](websocket_client.md) - Full API specification
 > - [WebSocket Client Examples](../developer/websocket_client_examples.md) - Practical implementation examples
-> - [Client Sync Migration Guide](../developer/client_sync_migration_guide.md) - Migration from legacy sync system
+> - [Client Sync Migration Guide](../developer/dev_notes/client_sync_migration_guide.md) - Migration from legacy sync system
 
 ## Client Management (Client Metadata & Broadcasting)
 
 > **📘 Quick Start**: See [WebSocket Client Examples Guide](../developer/websocket_client_examples.md) for practical implementation examples.
 >
-> **🔄 Migrating from Legacy?** If your code uses the old `POST /api/clients` sync action, see [Client Sync Migration Guide](../developer/client_sync_migration_guide.md).
+> **🔄 Migrating from Legacy?** If your code uses the old `POST /api/clients` sync action, see [Client Sync Migration Guide](../developer/dev_notes/client_sync_migration_guide.md).
 
 LedFx provides a client management system that allows WebSocket clients to:
 - Set persistent metadata (name, type, device ID)
@@ -574,24 +574,36 @@ The `virtual_pause` event is emitted when the active state of a virtual changes.
 - `virtual_id`: Identifier of the virtual entity.
 - `paused`: Current paused state of virtual entity.
 
-### virtual_update
-The `virtual_update` event is emitted when a virtual's pixels are updated.
+### visualisation_update
+The `visualisation_update` event carries the pixels of a virtual or device. It
+is sent at most `visualisation_fps` times a second per virtual or device, and
+is downsampled to at most `visualisation_maxlen` pixels.
+
+The internal `virtual_update` and `device_update` events fire on every frame
+and cannot be subscribed to over the websocket; subscribing to them returns
+an error. Use `visualisation_update` instead, filtered to one virtual with
+`"event_filter": {"vis_id": "my_virtual_id"}`.
 
 **Payload Example:**
 ```json
 {
-  "event_type": "virtual_update",
-  "virtual_id": "my_virtual_id",
-  "pixels": [
-    // Array of pixel state
-  ]
+  "event_type": "visualisation_update",
+  "is_device": false,
+  "vis_id": "my_virtual_id",
+  "pixels": "AAAA/wAA...",
+  "shape": [1, 81]
 }
 ```
 
 **Fields:**
-- `event_type`: Always `"virtual_update"`.
-- `virtual_id`: Identifier of the virtual entity.
-- `pixels`: Array of current pixel state.
+- `event_type`: Always `"visualisation_update"`.
+- `is_device`: `true` for a device, `false` for a virtual.
+- `vis_id`: Identifier of the virtual or device.
+- `pixels`: The pixels, encoded by the `transmission_mode` setting. With
+  `compressed` (the default), a base64 string of `uint8` RGB bytes, one pixel
+  after another. With `uncompressed`, three lists of `uint8` values: red,
+  green and blue.
+- `shape`: `[rows, columns]` of the pixels.
 
 ### virtual_config_update
 The `virtual_config_update` event is emitted when a virtual's configuration is updated.
@@ -681,8 +693,8 @@ virtual_diag is generated by any virtual running an effect that support advanced
 
 The example given in the following sequence diagram for general_diag is a trivial use case added to noise2d. It will be removed in due course when a better more relevant example is available.
 
-```{mermaid}
-  sequenceDiagram
+```mermaid
+sequenceDiagram
     participant V as Virtual Device
     participant E as Effect (with LogSec)
     participant E2 as Effect (noise2d)
@@ -706,7 +718,7 @@ The example given in the following sequence diagram for general_diag is a trivia
     LS->>LS: Check if second boundary crossed
     alt Second boundary crossed & diag enabled
         LS->>ES: fire_event(VirtualDiagEvent)
-        Note right of LS: Contains: virtual_id, fps, r_avg, <br/>r_min, r_max, cycle, sleep, phy
+        Note right of LS: Contains virtual_id fps r_avg r_min r_max cycle sleep phy
         ES->>WS: notify_websocket(event)
         WS->>FE: send_event(virtual_diag)
         Note right of FE: Real-time performance metrics
@@ -718,7 +730,7 @@ The example given in the following sequence diagram for general_diag is a trivia
     alt Test mode enabled
         E2->>E2: draw_test() - Draw diagnostic pattern
         E2->>ES: fire_event(GeneralDiagEvent)
-        Note right of E2: Contains: debug message<br/>"Noise2d: {width}x{height}"
+        Note right of E2: Contains debug message for Noise2d width x height
         ES->>WS: notify_websocket(event)
         WS->>FE: send_event(general_diag)
         Note right of FE: Diagnostic message for debugging
@@ -734,9 +746,7 @@ The example given in the following sequence diagram for general_diag is a trivia
 
     Note over V,FE: Event Distribution System
 
-    rect rgb(240, 248, 255)
-        Note over ES: Events.fire_event() calls all<br/>registered listeners via<br/>loop.call_soon_threadsafe()
-    end
+    Note over V,FE: Event Distribution - fire_event calls all registered listeners via loop.call_soon_threadsafe
 ```
 
 ### `virtual_diag`

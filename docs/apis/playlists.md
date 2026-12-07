@@ -268,32 +268,29 @@ curl -X DELETE http://localhost:8888/api/playlists/evening-cycle
 
 Below is a message sequence chart (Mermaid syntax) for starting and monitoring a playlist called "My Playlist" (shuffle mode, 4 scenes) using REST APIs and WebSocket events.
 
-```{mermaid}
+```mermaid
 sequenceDiagram
-participant Client
-participant Backend
+    participant Client
+    participant Backend
 
-%% Start playlist (REST call)
-Client->>Backend: PUT /api/playlists {id: "My Playlist", action: "start"}
+    Client->>Backend: PUT /api/playlists id=My Playlist action=start
+    Backend-->>Client: playlist_started
 
-%% Playlist started (WebSocket event)
-Backend-->>Client: playlist_started
+    Note over Client: On playlist_started - request state to get scenes order
+    Client->>Backend: PUT /api/playlists action=state
+    Backend->>Client: Playlist state scenes order and index
 
-Note over Client: On playlist_started received<br>request state to get scenes order
-Client->>Backend: PUT /api/playlists {action: "state"}
-Backend->>Client: Playlist state (scenes order, index)
+    loop For each scene advance
+        Backend-->>Client: playlist_advanced index
+        alt If index == 0 new cycle
+            note over Backend: Shuffle mode generates a new scenes order
+            note over Client: Index hitting zero means read scenes order again
+            Client->>Backend: PUT /api/playlists action=state
+            Backend->>Client: Playlist state new scenes order
+        end
+    end
 
-loop For each scene advance
-  Backend-->>Client: playlist_advanced (index)
-  alt If index == 0 (new cycle)
-    note over Backend: Shuffle mode will<br>generate a new scenes order
-    note over Client: Index hitting zero<br>means we should read<br>scenes order again
-    Client->>Backend: PUT /api/playlists {action: "state"}
-    Backend->>Client: Playlist state (new scenes order)
-  end
-end
-
-Backend-->>Client: playlist_stopped
+    Backend-->>Client: playlist_stopped
 ```
 
 ---
@@ -364,36 +361,40 @@ curl -X PUT http://localhost:8888/api/playlists \
 ## Validation (Voluptuous sketch)
 
 ```python
-TimingJitter = vol.Schema({
-    vol.Required("enabled"): bool,
-    vol.Optional("factor_min", default=1.0): vol.All(float, vol.Range(min=0.0)),
-    vol.Optional("factor_max", default=1.0): vol.All(float, vol.Range(min=0.0)),
-})
+TimingJitter = vol.Schema(
+    {
+        vol.Required("enabled"): bool,
+        vol.Optional("factor_min", default=1.0): vol.All(float, vol.Range(min=0.0)),
+        vol.Optional("factor_max", default=1.0): vol.All(float, vol.Range(min=0.0)),
+    }
+)
 
-PlaylistTiming = vol.Schema({
-    vol.Optional("jitter"): TimingJitter
-})
+PlaylistTiming = vol.Schema({vol.Optional("jitter"): TimingJitter})
 
-PlaylistItem = vol.Schema({
-    vol.Required("scene_id"): str,
-    vol.Optional("duration_ms"): vol.All(int, vol.Range(min=500)),
-})
+PlaylistItem = vol.Schema(
+    {
+        vol.Required("scene_id"): str,
+        vol.Optional("duration_ms"): vol.All(int, vol.Range(min=500)),
+    }
+)
 
 PlaylistMode = vol.Schema(vol.In(["sequence", "shuffle"]))
 
-PlaylistSchema = vol.Schema({
-  # 'id' is optional when creating a playlist via the API. If omitted,
-  # the server will auto-generate (slug) an id from the provided "name".
-  # if present and the id exists, the playlist will be overwritten
-  vol.Optional("id"): str,
-  vol.Required("name"): str,
-  vol.Required("items"): [PlaylistItem],
-  vol.Optional("default_duration_ms"): vol.All(int, vol.Range(min=500)),
-  vol.Optional("mode", default="sequence"): PlaylistMode,
-  vol.Optional("timing"): PlaylistTiming,
-  vol.Optional("tags", default=list): [str],
-  vol.Optional("image"): vol.Any(str, None),
-})
+PlaylistSchema = vol.Schema(
+    {
+        # 'id' is optional when creating a playlist via the API. If omitted,
+        # the server will auto-generate (slug) an id from the provided "name".
+        # if present and the id exists, the playlist will be overwritten
+        vol.Optional("id"): str,
+        vol.Required("name"): str,
+        vol.Required("items"): [PlaylistItem],
+        vol.Optional("default_duration_ms"): vol.All(int, vol.Range(min=500)),
+        vol.Optional("mode", default="sequence"): PlaylistMode,
+        vol.Optional("timing"): PlaylistTiming,
+        vol.Optional("tags", default=list): [str],
+        vol.Optional("image"): vol.Any(str, None),
+    }
+)
 ```
 
 ---

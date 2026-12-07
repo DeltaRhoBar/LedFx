@@ -171,6 +171,14 @@ See the [Dummy Matrix How-To](/howto/dummy_matrix.md) for more details.
 
 Search on youtube or similar for a frequency sweep audio test.
 
+## Sendspin / Music Assistant Compatibility
+
+For version compatibility and Music Assistant setup guidance, see:
+
+- [Sendspin settings compatibility notes](/settings/sendspin.md)
+
+If your log shows repeated Sendspin handshake failures, check the `aiosendspin` versions used by LedFx and Music Assistant.
+
 ## Need more help?
 
 Reach out to the LedFx team through Discord. Preferably copy and paste

@@ -6,7 +6,7 @@ This document outlines the enhancement of LedFx's WebSocket connection system to
 
 Please also see the dev guides:
 - [WebSocket Client Examples](../developer/websocket_client_examples.md)
-- [Client Sync Migration Guide](../developer/client_sync_migration_guide.md)
+- [Client Sync Migration Guide](../developer/dev_notes/client_sync_migration_guide.md)
 
 ---
 
@@ -585,9 +585,9 @@ All `ClientBroadcastEvent` payloads MUST include server-derived sender fields:
 
 ```python
 {
-    "sender_uuid": str,          # Server-derived, never from client
-    "sender_name": str | None,   # From metadata, fallback to "Client-{uuid[:8]}"
-    "sender_type": str,          # From metadata, default "unknown"
+    "sender_uuid": str,  # Server-derived, never from client
+    "sender_name": str | None,  # From metadata, fallback to "Client-{uuid[:8]}"
+    "sender_type": str,  # From metadata, default "unknown"
 }
 ```
 

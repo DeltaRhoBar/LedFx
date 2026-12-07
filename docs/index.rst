@@ -9,6 +9,7 @@
    /launch
    /security
    /developer/developer
+   /developer/releasing_a_patch
    /developer/architecture
    /developer/guides
    /README
@@ -62,6 +63,7 @@
    /apis/websocket_client
    /apis/scenes
    /apis/sendspin_servers
+   /apis/now_playing
    /apis/playlists
    /apis/global
 

@@ -1,4 +1,63 @@
 ledfx_presets = {
+    "bleep": {
+        "pipe": {
+            "config": {
+                "background_brightness": 1.0,
+                "background_color": "#000000",
+                "background_mode": "additive",
+                "blur": 0.0,
+                "brightness": 1.0,
+                "diag": False,
+                "draw": "Fill",
+                "dump": False,
+                "flip": False,
+                "flip_horizontal": False,
+                "flip_vertical": False,
+                "frequency_range": "Lows (beat+bass)",
+                "grad_power": True,
+                "gradient": "linear-gradient(90deg, #0000ff 0.00%,#00ffff 33.00%,#800080 66.00%,#ff00b2 99.00%)",
+                "gradient_roll": 0.0,
+                "mirror": False,
+                "mirror_effect": True,
+                "points": 64,
+                "rotate": 0,
+                "scroll_time": 1.0,
+                "size": 1,
+                "test": False,
+            },
+            "name": "PIPE",
+        }
+    },
+    "imagespin": {
+        "artwork": {
+            "config": {
+                "advanced": False,
+                "background_brightness": 1.0,
+                "background_color": "#000000",
+                "background_mode": "additive",
+                "bilinear": True,
+                "blur": 0.0,
+                "brightness": 1.0,
+                "clip": False,
+                "diag": False,
+                "dump": False,
+                "flip": False,
+                "flip_horizontal": False,
+                "flip_vertical": False,
+                "frequency_range": "Lows (beat+bass)",
+                "image_source": "builtin://TVTestPattern.png",
+                "min_size": 0.3,
+                "mirror": False,
+                "multiplier": 0.5,
+                "pattern": False,
+                "rotate": 0,
+                "spin": False,
+                "test": True,
+                "album_art": True,
+            },
+            "name": "ARTWORK",
+        }
+    },
     "smoke2d": {
         "ash": {
             "config": {
@@ -99,6 +158,47 @@ ledfx_presets = {
                 "zoom": 4.6,
             },
             "name": "STORM",
+        },
+    },
+    "spotlight": {
+        "club-smooth": {
+            "config": {
+                "center_color": "#FFFFFF",
+                "edge_color": "#4AA3FF",
+                "fade_time": 0.45,
+                "gradient_speed": 0.18,
+                "max_active_spots": 34,
+                "spot_color_span": 0.1,
+                "spot_width": 8.0,
+                "use_gradient": True,
+            },
+            "name": "Club Smooth",
+        },
+        "club-drop-max": {
+            "config": {
+                "center_color": "#FFFFFF",
+                "edge_color": "#4AA3FF",
+                "fade_time": 0.2,
+                "gradient_speed": 0.35,
+                "max_active_spots": 96,
+                "spot_color_span": 0.18,
+                "spot_width": 4.0,
+                "use_gradient": True,
+            },
+            "name": "Club Drop Max",
+        },
+        "small-spotlights": {
+            "config": {
+                "center_color": "#FFFFFF",
+                "edge_color": "#4AA3FF",
+                "fade_time": 0.15,
+                "gradient_speed": 0.12,
+                "max_active_spots": 128,
+                "spot_color_span": 0.08,
+                "spot_width": 2.0,
+                "use_gradient": True,
+            },
+            "name": "Small Spotlights",
         },
     },
     "number": {
