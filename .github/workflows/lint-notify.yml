@@ -21,9 +21,7 @@
 name: Lint failure notify
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
+  workflow_dispatch:
 
 permissions:
   actions: read  # inspects the triggering run's job conclusions

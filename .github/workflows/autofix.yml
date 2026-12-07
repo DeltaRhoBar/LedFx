@@ -1,7 +1,7 @@
 name: autofix.ci # must be exactly this: autofix.ci identifies the workflow by name
 
 on:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
